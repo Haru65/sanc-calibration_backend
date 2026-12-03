@@ -45,6 +45,17 @@ export const getAllInvoices = async (req, res) => {
 };
 
 export const exportToCSV = async (req, res) => {
+  const startedAt = Date.now();
+  const logContext = {
+    userId: req.user?.userId || null,
+    username: req.user?.username || 'unknown',
+    hasSearch: Boolean(req.query.search),
+    from: req.query.from || null,
+    to: req.query.to || null,
+  };
+
+  logger.info('Invoice CSV download requested', logContext);
+
   try {
     const { from, to, search } = req.query;
 
@@ -75,9 +86,19 @@ export const exportToCSV = async (req, res) => {
     res.setHeader('Content-Disposition', 'attachment; filename="invoices.csv"');
     res.send(csv);
 
-    logger.info('Invoices exported to CSV');
+    logger.info('Invoice CSV download completed', {
+      ...logContext,
+      invoiceCount: invoices.length,
+      responseBytes: Buffer.byteLength(csv, 'utf8'),
+      durationMs: Date.now() - startedAt,
+    });
   } catch (error) {
-    logger.error('Export CSV error:', error);
+    logger.error('Invoice CSV download failed', {
+      ...logContext,
+      durationMs: Date.now() - startedAt,
+      error: error.message,
+      stack: error.stack,
+    });
     res.status(500).json({ error: 'Failed to export invoices' });
   }
 };

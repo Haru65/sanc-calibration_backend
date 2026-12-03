@@ -254,16 +254,32 @@ const prepareReportData = async (data, existingReport = null) => {
 };
 
 export const renderReportPdf = async (req, res) => {
-  try {
-    const { html, filename } = req.body || {};
+  const startedAt = Date.now();
+  const { html, filename } = req.body || {};
+  const cleanFilename = `${safePdfFilename(filename)}.pdf`;
+  const logContext = {
+    userId: req.user?.userId || null,
+    username: req.user?.username || 'unknown',
+    filename: cleanFilename,
+  };
 
+  try {
     if (!html || typeof html !== 'string') {
+      logger.warn('Invoice PDF download rejected', {
+        ...logContext,
+        reason: 'Printable HTML is required',
+        durationMs: Date.now() - startedAt,
+      });
       return res.status(400).json({ error: 'Printable HTML is required' });
     }
 
+    logger.info('Invoice PDF download requested', {
+      ...logContext,
+      requestBytes: Buffer.byteLength(html, 'utf8'),
+    });
+
     const pdf = await queuePdfRender(() => renderHtmlToPdf(html));
     const pdfBody = Buffer.isBuffer(pdf) ? pdf : Buffer.from(pdf);
-    const cleanFilename = `${safePdfFilename(filename)}.pdf`;
 
     res.status(200);
     res.set({
@@ -273,8 +289,19 @@ export const renderReportPdf = async (req, res) => {
       'Cache-Control': 'no-store',
     });
     res.end(pdfBody);
+
+    logger.info('Invoice PDF download completed', {
+      ...logContext,
+      responseBytes: pdfBody.length,
+      durationMs: Date.now() - startedAt,
+    });
   } catch (error) {
-    logger.error('Render report PDF error:', error);
+    logger.error('Invoice PDF download failed', {
+      ...logContext,
+      durationMs: Date.now() - startedAt,
+      error: error.message,
+      stack: error.stack,
+    });
     res.status(500).json({ error: error.message || 'Failed to render PDF' });
   }
 };
