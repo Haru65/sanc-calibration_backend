@@ -168,6 +168,20 @@ const normalizeInvoice = (invoice = {}) => {
   };
 };
 
+const mapWithConcurrency = async (values, concurrency, mapper) => {
+  const results = new Array(values.length);
+  let nextIndex = 0;
+  const workers = Array.from({ length: Math.min(concurrency, values.length) }, async () => {
+    while (nextIndex < values.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      results[index] = await mapper(values[index], index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+};
+
 const getSubmittedInvoices = async ({ limit = 50, pendingOnly = false } = {}) => {
   const listBody = {
     doctype: 'Sales Invoice',
@@ -187,14 +201,17 @@ const getSubmittedInvoices = async ({ limit = 50, pendingOnly = false } = {}) =>
 
   const invoiceRefs = Array.isArray(listPayload?.message) ? listPayload.message : [];
 
-  const invoices = await Promise.all(
-    invoiceRefs.map(async (invoiceRef) => {
+  const detailConcurrency = Math.max(1, Number.parseInt(process.env.ERPNEXT_DETAIL_CONCURRENCY || '4', 10) || 4);
+  const invoices = await mapWithConcurrency(
+    invoiceRefs,
+    detailConcurrency,
+    async (invoiceRef) => {
       const invoiceName = invoiceRef.name || invoiceRef.invoiceNumber || invoiceRef.number;
       if (!invoiceName) return normalizeInvoice(invoiceRef);
 
       const { payload: detailPayload } = await erpFetch(`/resource/Sales%20Invoice/${encodeURIComponent(invoiceName)}`);
       return normalizeInvoice({ ...invoiceRef, ...(detailPayload?.data || detailPayload?.message || {}) });
-    })
+    }
   );
 
   return {

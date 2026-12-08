@@ -103,6 +103,10 @@ model Invoice {
   
   customer        Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
   reports         Report[]
+
+  @@index([issueDate])
+  @@index([status, issueDate])
+  @@index([customerId])
 }
 
 model Report {
@@ -166,6 +170,11 @@ model Report {
   customer        Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
   instrument      Instrument? @relation(fields: [instrumentId], references: [id], onDelete: SetNull)
   invoice         Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+
+  @@index([invoiceId, type])
+  @@index([customerId])
+  @@index([instrumentId])
+  @@index([issueDate])
 }
 
 model CertificateSettings {

@@ -1,6 +1,6 @@
 import express from 'express';
 import { authenticate } from '../middleware/auth.js';
-import { getAllInvoices, exportToCSV } from '../controllers/invoiceController.js';
+import { getAllInvoices, getInvoiceById, exportToCSV } from '../controllers/invoiceController.js';
 
 const router = express.Router();
 
@@ -59,5 +59,6 @@ router.get('/', authenticate, getAllInvoices);
  *         description: CSV file
  */
 router.get('/export-csv', authenticate, exportToCSV);
+router.get('/:id', authenticate, getInvoiceById);
 
 export default router;

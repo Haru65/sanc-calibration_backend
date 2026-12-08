@@ -1,8 +1,7 @@
 import pkg from '@prisma/client';
 import logger from '../config/logger.js';
-import fs from 'fs/promises';
-import puppeteer from 'puppeteer-core';
-import chromium from '@sparticuz/chromium';
+import { renderPdf } from '../services/pdfRenderer.js';
+import { StreamingZipWriter } from '../services/streamingZip.js';
 import {
   buildCalculatedReadingsForReport,
   buildReportStandards,
@@ -12,110 +11,13 @@ import {
 const { PrismaClient } = pkg;
 const prisma = new PrismaClient();
 
-// Chromium is the most memory-intensive part of the API. Serializing PDF jobs
-// prevents concurrent exports from exhausting a small production instance and
-// terminating an HTTP response after its Content-Length has already been sent.
-let pdfRenderQueue = Promise.resolve();
-
-const queuePdfRender = async (render) => {
-  const previousRender = pdfRenderQueue;
-  let releaseQueue;
-  pdfRenderQueue = new Promise((resolve) => {
-    releaseQueue = resolve;
-  });
-
-  await previousRender;
-  try {
-    return await render();
-  } finally {
-    releaseQueue();
-  }
-};
-
-const chromeCandidates = [
-  process.env.CHROME_PATH,
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-  '/usr/bin/google-chrome',
-  '/usr/bin/google-chrome-stable',
-  '/usr/bin/chromium',
-  '/usr/bin/chromium-browser',
-].filter(Boolean);
-
-const findChromeExecutable = async () => {
-  for (const candidate of chromeCandidates) {
-    try {
-      await fs.access(candidate);
-      return candidate;
-    } catch {
-      // Try the next browser path.
-    }
-  }
-  return null;
-};
-
-const getChromeExecutable = async () => {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-
-  if (process.platform === 'win32') {
-    return findChromeExecutable();
-  }
-
-  try {
-    const bundledChromePath = await chromium.executablePath();
-    if (bundledChromePath) return bundledChromePath;
-  } catch (error) {
-    logger.warn('Bundled Chromium executable unavailable:', error);
-  }
-
-  return findChromeExecutable();
-};
-
-const renderHtmlToPdf = async (html) => {
-  const executablePath = await getChromeExecutable();
-
-  if (!executablePath) {
-    throw new Error('Chrome or Chromium was not found on the server.');
-  }
-
-  const browser = await puppeteer.launch({
-    args: [
-      ...chromium.args,
-      '--disable-gpu',
-      '--no-sandbox',
-      '--disable-setuid-sandbox',
-      '--disable-dev-shm-usage',
-    ],
-    defaultViewport: chromium.defaultViewport,
-    executablePath,
-    headless: chromium.headless,
-  });
-
-  try {
-    const page = await browser.newPage();
-    // `networkidle0` can wait indefinitely when certificate HTML contains a
-    // remote font or asset. The load event already waits for page resources.
-    await page.setContent(html, { waitUntil: 'load', timeout: 30000 });
-    await page.emulateMediaType('print');
-
-    return await page.pdf({
-      format: 'A4',
-      printBackground: true,
-      preferCSSPageSize: true,
-      margin: { top: 0, right: 0, bottom: 0, left: 0 },
-    });
-  } finally {
-    await browser.close();
-  }
-};
-
 const safePdfFilename = (value) =>
   String(value || 'certificate.pdf')
     .replace(/[<>:"/\\|?*\x00-\x1F]+/g, '-')
     .replace(/\.pdf$/i, '')
     .replace(/^-+|-+$/g, '') || 'certificate';
+
+const maxHtmlBytes = () => Number.parseInt(process.env.PDF_HTML_MAX_BYTES || String(2 * 1024 * 1024), 10);
 
 const validateJsonField = (data, fieldName, expectedRoot) => {
   if (data[fieldName] === undefined || data[fieldName] === null || data[fieldName] === '') return null;
@@ -197,6 +99,24 @@ const withResolvedStandards = async (report) => {
   };
 };
 
+const withResolvedStandardsBatch = async (reports) => {
+  const standardsByReport = reports.map((report) => {
+    if (String(report?.type || '').toLowerCase() !== 'calibration') return [];
+    const stored = parseJsonList(report.refStandards);
+    return stored.some(hasUsableStandard) ? stored : buildReportStandards(instrumentFromReport(report));
+  });
+  const flattened = standardsByReport.flat();
+  const hydrated = flattened.length ? await hydrateReferenceStandards(flattened) : [];
+  let offset = 0;
+  return reports.map((report, index) => {
+    const count = standardsByReport[index].length;
+    if (!count) return report;
+    const refStandards = hydrated.slice(offset, offset + count);
+    offset += count;
+    return { ...report, refStandards: JSON.stringify(refStandards) };
+  });
+};
+
 const reportInclude = {
   customer: true,
   instrument: {
@@ -272,27 +192,30 @@ export const renderReportPdf = async (req, res) => {
       });
       return res.status(400).json({ error: 'Printable HTML is required' });
     }
+    if (Buffer.byteLength(html, 'utf8') > maxHtmlBytes()) {
+      return res.status(413).json({ error: 'Printable HTML exceeds the configured size limit' });
+    }
 
     logger.info('Invoice PDF download requested', {
       ...logContext,
       requestBytes: Buffer.byteLength(html, 'utf8'),
     });
 
-    const pdf = await queuePdfRender(() => renderHtmlToPdf(html));
-    const pdfBody = Buffer.isBuffer(pdf) ? pdf : Buffer.from(pdf);
+    const pdf = await renderPdf(html);
+    const pdfBody = pdf;
 
     res.status(200);
     res.set({
       'Content-Type': 'application/pdf',
       'Content-Disposition': `attachment; filename="${cleanFilename}"`,
-      'Content-Length': String(pdfBody.length),
+      'Content-Length': String(pdfBody.byteLength),
       'Cache-Control': 'no-store',
     });
     res.end(pdfBody);
 
     logger.info('Invoice PDF download completed', {
       ...logContext,
-      responseBytes: pdfBody.length,
+      responseBytes: pdfBody.byteLength,
       durationMs: Date.now() - startedAt,
     });
   } catch (error) {
@@ -302,7 +225,64 @@ export const renderReportPdf = async (req, res) => {
       error: error.message,
       stack: error.stack,
     });
-    res.status(500).json({ error: error.message || 'Failed to render PDF' });
+    if (!res.headersSent) {
+      res.status(error.statusCode || 500).json({ error: error.message || 'Failed to render PDF' });
+    }
+  }
+};
+
+export const renderReportArchive = async (req, res) => {
+  const jobs = Array.isArray(req.body?.jobs) ? req.body.jobs : [];
+  const maxJobs = Number.parseInt(process.env.PDF_ARCHIVE_MAX_JOBS || '100', 10);
+  if (!jobs.length) return res.status(400).json({ error: 'At least one PDF job is required' });
+  if (jobs.length > maxJobs) return res.status(400).json({ error: `Archive is limited to ${maxJobs} PDFs` });
+  if (jobs.some((job) => typeof job?.html !== 'string' || !job.html)) {
+    return res.status(400).json({ error: 'Every archive job requires printable HTML' });
+  }
+  if (jobs.some((job) => Buffer.byteLength(job.html, 'utf8') > maxHtmlBytes())) {
+    return res.status(413).json({ error: 'An archive HTML document exceeds the configured size limit' });
+  }
+
+  const filename = `${safePdfFilename(req.body?.filename || 'certificates')}.zip`;
+  const failures = [];
+  let clientDisconnected = false;
+  req.once('aborted', () => { clientDisconnected = true; });
+  res.once('close', () => { if (!res.writableEnded) clientDisconnected = true; });
+
+  res.status(200);
+  res.set({
+    'Content-Type': 'application/zip',
+    'Content-Disposition': `attachment; filename="${filename}"`,
+    'Cache-Control': 'no-store',
+    'X-Accel-Buffering': 'no',
+  });
+
+  try {
+    const archive = new StreamingZipWriter(res);
+    for (const [index, job] of jobs.entries()) {
+      if (clientDisconnected) break;
+      try {
+        const pdf = await renderPdf(job.html);
+        await archive.add(`${safePdfFilename(job.filename || `report-${index + 1}`)}.pdf`, pdf);
+      } catch (error) {
+        if (error.code === 'CLIENT_DISCONNECTED') return;
+        failures.push(`${job.filename || `report-${index + 1}`}: ${error.message}`);
+        logger.warn('PDF omitted from archive', { index, error: error.message });
+      }
+    }
+
+    if (clientDisconnected) return;
+    if (failures.length) {
+      await archive.add('archive-errors.txt', Buffer.from(
+        `The following reports could not be generated:\n\n${failures.join('\n')}\n`,
+        'utf8'
+      ));
+    }
+    await archive.finish();
+  } catch (error) {
+    logger.error('Archive stream failed', { error: error.message });
+    if (!res.headersSent) res.status(500).json({ error: 'Failed to generate archive' });
+    else if (!res.destroyed) res.destroy(error);
   }
 };
 
@@ -346,7 +326,7 @@ export const getAllReports = async (req, res) => {
       take: limit,
     });
 
-    res.json(await Promise.all(reports.map(withResolvedStandards)));
+    res.json(await withResolvedStandardsBatch(reports));
   } catch (error) {
     logger.error('Get reports error:', error);
     res.status(500).json({ error: 'Failed to fetch reports' });

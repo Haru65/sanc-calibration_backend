@@ -4,6 +4,7 @@ import {
   getAllReports,
   getReportById,
   renderReportPdf,
+  renderReportArchive,
   calculateReportReadings,
   createReport,
   updateReport,
@@ -38,6 +39,7 @@ router.get('/', authenticate, getAllReports);
 // Authentication and the route-specific JSON limit are applied in server.js
 // before the general 10 MB JSON parser.
 router.post('/render-pdf', renderReportPdf);
+router.post('/render-archive', renderReportArchive);
 router.post('/calculate-readings', authenticate, calculateReportReadings);
 
 /**
