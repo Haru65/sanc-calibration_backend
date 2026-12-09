@@ -49,34 +49,56 @@ const findChromeExecutable = async () => {
 };
 
 const getChromeExecutable = async () => {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  if (process.platform === 'win32') return findChromeExecutable();
+  if (process.env.CHROME_PATH) {
+    return { executablePath: process.env.CHROME_PATH, usesBundledChromium: false };
+  }
+  if (process.platform === 'win32') {
+    const executablePath = await findChromeExecutable();
+    return executablePath ? { executablePath, usesBundledChromium: false } : null;
+  }
 
   try {
     const executablePath = await chromium.executablePath();
-    if (executablePath) return executablePath;
+    if (executablePath) return { executablePath, usesBundledChromium: true };
   } catch (error) {
     logger.warn('Bundled Chromium executable unavailable', { error: error.message });
   }
-  return findChromeExecutable();
+  const executablePath = await findChromeExecutable();
+  return executablePath ? { executablePath, usesBundledChromium: false } : null;
+};
+
+export const buildChromiumArgs = (usesBundledChromium) => {
+  const incompatibleArgs = new Set([
+    '--disable-web-security',
+    '--allow-running-insecure-content',
+    // Incognito contexts crash the bundled Chromium build in single-process
+    // mode. Multi-process mode also gives each renderer proper isolation.
+    '--single-process',
+    ...(!usesBundledChromium ? [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--no-zygote',
+    ] : []),
+  ]);
+
+  return [
+    ...chromium.args.filter((argument) => !incompatibleArgs.has(argument)),
+    '--disable-gpu',
+    '--disable-dev-shm-usage',
+  ];
 };
 
 const launchBrowser = async () => {
-  const executablePath = await getChromeExecutable();
-  if (!executablePath) throw new Error('Chrome or Chromium was not found on the server.');
-  const safeChromiumArgs = chromium.args.filter((argument) => ![
-    '--disable-web-security',
-    '--allow-running-insecure-content',
-    '--no-sandbox',
-    '--disable-setuid-sandbox',
-  ].includes(argument));
+  const chrome = await getChromeExecutable();
+  if (!chrome) throw new Error('Chrome or Chromium was not found on the server.');
+  const { executablePath, usesBundledChromium } = chrome;
+
+  if (usesBundledChromium) {
+    logger.warn('Using bundled Chromium with its required sandbox-disabled launch mode');
+  }
 
   const launched = await puppeteer.launch({
-    args: [
-      ...safeChromiumArgs,
-      '--disable-gpu',
-      '--disable-dev-shm-usage',
-    ],
+    args: buildChromiumArgs(usesBundledChromium),
     defaultViewport: chromium.defaultViewport,
     executablePath,
     headless: chromium.headless,

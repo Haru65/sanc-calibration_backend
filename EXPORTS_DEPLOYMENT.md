@@ -95,7 +95,7 @@ sudo systemctl reload nginx
 
 ## Environment
 
-The complete documented set is in `.env.example`. Production-critical values include the three absolute storage paths, queue limits, storage/free-space limits, lease/heartbeat periods, render timeout, worker/PDF concurrency, TTL, `REPORT_ASSET_BASE_URL`, and `PDF_ALLOWED_RESOURCE_ORIGINS`. Start with one worker process and one PDF render. Chromium sandbox flags are not disabled; the server must provide a functioning Chromium sandbox.
+The complete documented set is in `.env.example`. Production-critical values include the three absolute storage paths, queue limits, storage/free-space limits, lease/heartbeat periods, render timeout, worker/PDF concurrency, TTL, `REPORT_ASSET_BASE_URL`, and `PDF_ALLOWED_RESOURCE_ORIGINS`. Start with one worker process and one PDF render. Set `CHROME_PATH` to a system Chrome/Chromium installation in production so Chromium uses the host's sandbox. If `CHROME_PATH` is unset, the application falls back to the bundled serverless Chromium binary, which requires `--no-sandbox` and `--no-zygote` together.
 
 ## Build and PM2 deployment
 
