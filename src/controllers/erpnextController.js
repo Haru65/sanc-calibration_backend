@@ -598,7 +598,17 @@ export const createErpNextCalibrationReport = async (req, res) => {
         })
       : await buildCalibrationReportsFromErpItem(payload);
 
-    res.status(201).json(report);
+    if (req.query.summary === '1') {
+      const summarize = (value) => ({
+        id: value.id,
+        type: value.type,
+        certificateNo: value.certificateNo,
+        tcNumber: value.tcNumber,
+      });
+      return res.status(201).json(Array.isArray(report) ? report.map(summarize) : summarize(report));
+    }
+
+    return res.status(201).json(report);
   } catch (error) {
     logger.error('ERPNext calibration report generation error:', error);
     res.status(error.statusCode || 500).json({
