@@ -6,6 +6,8 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node scripts/start.js",
+    "worker": "node src/worker/exportWorker.js",
+    "test": "node --test test/*.test.js",
     "dev": "node --watch src/server.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",

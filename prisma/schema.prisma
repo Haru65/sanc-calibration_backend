@@ -19,6 +19,7 @@ model User {
   role      String  @default("user")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  exportJobs ExportJob[]
 }
 
 model Customer {
@@ -103,6 +104,7 @@ model Invoice {
   
   customer        Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
   reports         Report[]
+  exportJobs      ExportJob[]
 
   @@index([issueDate])
   @@index([status, issueDate])
@@ -170,6 +172,7 @@ model Report {
   customer        Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
   instrument      Instrument? @relation(fields: [instrumentId], references: [id], onDelete: SetNull)
   invoice         Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  pdfCacheEntries PdfCacheEntry[]
 
   @@index([invoiceId, type])
   @@index([customerId])
@@ -195,4 +198,79 @@ model ActivityLog {
   detail    String
   status    String?
   createdAt DateTime @default(now())
+}
+
+enum ExportJobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+  EXPIRED
+}
+
+enum PdfCacheStatus {
+  RENDERING
+  READY
+  FAILED
+}
+
+model ExportJob {
+  id               String          @id @default(uuid()) @db.Uuid
+  userId           Int
+  invoiceId        Int
+  reportSelection  Json
+  status           ExportJobStatus @default(PENDING)
+  totalReports     Int             @default(0)
+  completedReports Int             @default(0)
+  failedReports    Int             @default(0)
+  progress         Int             @default(0)
+  filePath         String?
+  fileSize         BigInt?
+  checksum         String?
+  attempts         Int             @default(0)
+  maxAttempts      Int             @default(3)
+  errorMessage     String?
+  workerId         String?
+  leaseVersion     Int             @default(0)
+  heartbeatAt      DateTime?
+  availableAt      DateTime        @default(now())
+  createdAt        DateTime        @default(now())
+  startedAt        DateTime?
+  completedAt      DateTime?
+  expiresAt        DateTime?
+  updatedAt        DateTime        @updatedAt
+  activeKey        String?         @unique
+
+  user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  invoice           Invoice         @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([status, availableAt, createdAt])
+  @@index([userId, createdAt])
+  @@index([invoiceId, createdAt])
+  @@index([status, heartbeatAt])
+  @@index([expiresAt])
+}
+
+model PdfCacheEntry {
+  id           String         @id @default(uuid()) @db.Uuid
+  reportId     Int
+  cacheKey     String         @unique
+  status       PdfCacheStatus @default(RENDERING)
+  filePath     String?
+  fileSize     BigInt?
+  checksum     String?
+  workerId     String?
+  leaseVersion Int            @default(0)
+  leaseUntil   DateTime?
+  errorMessage String?
+  lastUsedAt   DateTime        @default(now())
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  report       Report         @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([status, leaseUntil])
+  @@index([reportId, updatedAt])
+  @@index([lastUsedAt])
 }

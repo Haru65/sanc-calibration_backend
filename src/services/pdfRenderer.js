@@ -12,6 +12,8 @@ const positiveInt = (value, fallback) => {
 const concurrency = positiveInt(process.env.PDF_RENDER_CONCURRENCY, 1);
 const maxPending = positiveInt(process.env.PDF_RENDER_QUEUE_LIMIT, 100);
 const renderTimeoutMs = positiveInt(process.env.PDF_RENDER_TIMEOUT_MS, 60000);
+const browserMaxRenders = positiveInt(process.env.PDF_BROWSER_MAX_RENDERS, 100);
+const browserMaxRssBytes = positiveInt(process.env.PDF_BROWSER_MAX_RSS_MB, 600) * 1024 * 1024;
 
 const chromeCandidates = [
   process.env.CHROME_PATH,
@@ -29,6 +31,7 @@ let browser = null;
 let browserPromise = null;
 let shuttingDown = false;
 let active = 0;
+let rendersSinceLaunch = 0;
 const pending = [];
 
 const updateDepth = () => setPdfQueueDepth({ active, pending: pending.length });
@@ -64,26 +67,63 @@ const launchBrowser = async () => {
   const safeChromiumArgs = chromium.args.filter((argument) => ![
     '--disable-web-security',
     '--allow-running-insecure-content',
+    '--no-sandbox',
+    '--disable-setuid-sandbox',
   ].includes(argument));
 
   const launched = await puppeteer.launch({
     args: [
       ...safeChromiumArgs,
       '--disable-gpu',
-      '--no-sandbox',
-      '--disable-setuid-sandbox',
       '--disable-dev-shm-usage',
     ],
     defaultViewport: chromium.defaultViewport,
     executablePath,
     headless: chromium.headless,
   });
+  rendersSinceLaunch = 0;
 
   launched.once('disconnected', () => {
     if (browser === launched) browser = null;
     logger.warn('Shared Chromium process disconnected');
   });
   return launched;
+};
+
+const processTreePids = async (pid, seen = new Set()) => {
+  if (!pid || seen.has(pid) || process.platform !== 'linux') return seen;
+  seen.add(pid);
+  try {
+    const children = await fs.readFile(`/proc/${pid}/task/${pid}/children`, 'utf8');
+    for (const value of children.trim().split(/\s+/).filter(Boolean)) {
+      await processTreePids(Number(value), seen);
+    }
+  } catch { /* process exited or /proc is unavailable */ }
+  return seen;
+};
+
+export const getChromiumMemoryBytes = async () => {
+  const pid = browser?.process()?.pid;
+  if (!pid) return 0;
+  let total = 0;
+  for (const processId of await processTreePids(pid)) {
+    try {
+      const status = await fs.readFile(`/proc/${processId}/status`, 'utf8');
+      const kib = Number(status.match(/^VmRSS:\s+(\d+)\s+kB$/m)?.[1] || 0);
+      total += kib * 1024;
+    } catch { /* process exited */ }
+  }
+  return total;
+};
+
+const recycleBrowserIfNeeded = async () => {
+  if (!browser || active !== 0) return;
+  const rssBytes = await getChromiumMemoryBytes();
+  if (rendersSinceLaunch < browserMaxRenders && rssBytes < browserMaxRssBytes) return;
+  const current = browser;
+  browser = null;
+  logger.info('Recycling shared Chromium process', { rendersSinceLaunch, rssBytes });
+  await closeQuietly(current);
 };
 
 const getBrowser = async () => {
@@ -107,7 +147,7 @@ const getBrowser = async () => {
 };
 
 const allowedOrigins = () => new Set(
-  (process.env.PDF_ALLOWED_RESOURCE_ORIGINS || process.env.CORS_ORIGIN || 'http://localhost:5173')
+  (process.env.PDF_ALLOWED_RESOURCE_ORIGINS || `${process.env.CORS_ORIGIN || 'http://localhost:5173'},${process.env.REPORT_ASSET_BASE_URL || ''}`)
     .split(',')
     .map((value) => value.trim())
     .filter((value) => value && value !== '*')
@@ -211,6 +251,7 @@ const drain = () => {
 
     renderWithRecovery(job.html)
       .then((pdf) => {
+        rendersSinceLaunch += 1;
         recordPdfResult({ durationMs: Date.now() - startedAt, success: true });
         job.resolve(pdf);
       })
@@ -218,9 +259,10 @@ const drain = () => {
         recordPdfResult({ durationMs: Date.now() - startedAt, success: false });
         job.reject(error);
       })
-      .finally(() => {
+      .finally(async () => {
         active -= 1;
         updateDepth();
+        await recycleBrowserIfNeeded();
         drain();
       });
   }

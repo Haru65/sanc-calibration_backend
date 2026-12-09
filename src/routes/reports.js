@@ -10,8 +10,17 @@ import {
   updateReport,
   deleteReport
 } from '../controllers/reportController.js';
+import {
+  cancelExport,
+  createExport,
+  downloadExport,
+  getExportStatus,
+  listExports,
+  retryExport,
+} from '../controllers/exportController.js';
 
 const router = express.Router();
+const asyncRoute = (handler) => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 
 /**
  * @swagger
@@ -40,6 +49,12 @@ router.get('/', authenticate, getAllReports);
 // before the general 10 MB JSON parser.
 router.post('/render-pdf', renderReportPdf);
 router.post('/render-archive', renderReportArchive);
+router.post('/exports', authenticate, asyncRoute(createExport));
+router.get('/exports', authenticate, asyncRoute(listExports));
+router.get('/exports/:jobId/status', authenticate, asyncRoute(getExportStatus));
+router.get('/exports/:jobId/download', authenticate, asyncRoute(downloadExport));
+router.post('/exports/:jobId/retry', authenticate, asyncRoute(retryExport));
+router.post('/exports/:jobId/cancel', authenticate, asyncRoute(cancelExport));
 router.post('/calculate-readings', authenticate, calculateReportReadings);
 
 /**
