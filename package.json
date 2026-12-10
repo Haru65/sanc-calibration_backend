@@ -12,6 +12,7 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
+    "export:excel": "node scripts/export-database-excel.js",
     "erpnext:repair-pending": "node scripts/reprocess-pending-invoices.js"
   },
   "dependencies": {
