@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import renderer from '../src/generated/reportRenderer.cjs';
 
-test('uses the CC export sequence as the displayed test-instrument serial number', () => {
+const renderSerial = ({ instrumentName, sequence }) => {
   const html = renderer.renderCertificateHtml({
-    invoice: { invoiceNumber: '26-27/1953', customer: {} },
+    invoice: { invoiceNumber: '26-27/1879', customer: {} },
     report: {
       id: 1,
       type: 'calibration',
-      exportSequence: 10,
-      instrumentName: 'Differential Pressure Gauge',
+      exportSequence: sequence,
+      instrumentName,
       instrumentSerial: '96',
       readings: JSON.stringify({ rows: [] }),
       refStandards: '[]',
@@ -17,6 +17,33 @@ test('uses the CC export sequence as the displayed test-instrument serial number
     settings: {},
   });
 
-  assert.match(html, /Serial Number<\/span><span class="cc-value">10<\/span>/);
-  assert.doesNotMatch(html, /Serial Number<\/span><span class="cc-value">96<\/span>/);
+  return html.match(/Serial Number<\/span><span class="cc-value">([^<]*)<\/span>/)?.[1]
+}
+
+test('formats differential pressure gauge CC serials', () => {
+  assert.equal(renderSerial({ instrumentName: 'Differential Pressure Gauge', sequence: 1 }), 'DPG-1879/0001');
+  assert.equal(renderSerial({ instrumentName: 'Differential Pressure Gages', sequence: 2 }), 'DPG-1879/0002');
+});
+
+test('formats differential pressure transmitter CC serials', () => {
+  assert.equal(renderSerial({ instrumentName: 'Differential Pressure Transmitter', sequence: 10 }), 'DPT-1879/0010');
+});
+
+test('adds the range unit to a numeric resolution or least count', () => {
+  const html = renderer.renderCertificateHtml({
+    invoice: { invoiceNumber: '26-27/1879', customer: {} },
+    report: {
+      id: 1,
+      type: 'calibration',
+      exportSequence: 1,
+      instrumentName: 'Differential Pressure Gauge',
+      instrumentRange: '20 to 0.5 inWC',
+      instrumentResolution: '1',
+      readings: JSON.stringify({ rows: [] }),
+      refStandards: '[]',
+    },
+    settings: {},
+  });
+
+  assert.match(html, /Resolution \/ Least Count<\/span><span class="cc-value">1 inWC<\/span>/);
 });

@@ -3648,6 +3648,50 @@ var DEFAULT_CERTIFICATE_SETTINGS = {
 };
 var useCertificateSettings = () => ({ settings: DEFAULT_CERTIFICATE_SETTINGS });
 
+// src/utils/ccInstrumentSerial.js
+var instrumentPrefix = (source = {}) => {
+  const identity = [
+    source.instrumentName,
+    source.instrument?.name,
+    source.instrument?.category,
+    source.instrumentModel,
+    source.instrument?.model
+  ].filter(Boolean).join(" ").toLowerCase();
+  if (!/\b(?:differential|diff)\b/.test(identity) || !/\bpressure\b/.test(identity)) return "";
+  if (/\b(?:transmitter|transmittor)\b/.test(identity)) return "DPT";
+  if (/\b(?:gauge|gages?|gauges?)\b/.test(identity)) return "DPG";
+  return "";
+};
+var invoiceSequence = (source = {}) => {
+  const invoiceNumber = String(
+    source.invoice?.invoiceNumber || source.invoiceNumber || ""
+  ).trim();
+  return invoiceNumber.split("/").filter(Boolean).pop()?.replace(/[^a-z0-9-]/gi, "") || "";
+};
+var displayedCcInstrumentSerial = (source = {}) => {
+  const sequenceValue = source.ccSerialNumber ?? source.exportSequence;
+  const sequence = Number(sequenceValue);
+  if (!Number.isFinite(sequence) || sequence < 1) {
+    return sequenceValue ?? source.instrumentSerial ?? source.instrument?.serial ?? "";
+  }
+  const prefix = instrumentPrefix(source);
+  const invoice = invoiceSequence(source);
+  const paddedSequence = String(Math.trunc(sequence)).padStart(4, "0");
+  if (prefix && invoice) return `${prefix}-${invoice}/${paddedSequence}`;
+  return String(Math.trunc(sequence));
+};
+
+// src/utils/measurementDisplay.js
+var resolutionWithRangeUnit = (resolution, range) => {
+  const value = String(resolution ?? "").trim();
+  if (!value || !/^[+-]?\d+(?:\.\d+)?$/.test(value)) return value;
+  const rangeText = String(range ?? "").trim();
+  const numbers = [...rangeText.matchAll(/-?\d+(?:\.\d+)?/g)];
+  const lastNumber = numbers.at(-1);
+  const unit = lastNumber ? rangeText.slice(lastNumber.index + lastNumber[0].length).trim() : "";
+  return unit ? `${value} ${unit}` : value;
+};
+
 // src/components/CalibrationCertificate.jsx
 var import_jsx_runtime2 = __toESM(require_jsx_runtime(), 1);
 var parseJsonList = (value) => {
@@ -4338,11 +4382,11 @@ var C = (props) => {
     instrument_name = source.instrumentName ?? "",
     instrument_make = source.instrumentMake ?? "",
     instrument_model = source.instrumentModel ?? "",
-    // Archive rendering supplies the CC sequence so multi-certificate exports
-    // show 1, 2, 3... here without overwriting the instrument's stored serial.
-    instrument_serial = source.ccSerialNumber ?? source.exportSequence ?? source.instrumentSerial ?? "",
+    // Archive rendering supplies the CC sequence; the display helper combines
+    // it with the instrument type and invoice without changing stored data.
+    instrument_serial = displayedCcInstrumentSerial(source),
     instrument_range = source.instrumentRange ?? "",
-    instrument_resolution = source.instrumentResolution ?? "",
+    instrument_resolution = resolutionWithRangeUnit(source.instrumentResolution, source.instrumentRange),
     instrument_accuracy = source.instrumentAccuracy ?? "",
     instrument_tag = source.instrumentTag ?? "N/A",
     condition_on_receipt = source.conditionOnReceipt ?? "Good",
