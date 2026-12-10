@@ -4338,7 +4338,9 @@ var C = (props) => {
     instrument_name = source.instrumentName ?? "",
     instrument_make = source.instrumentMake ?? "",
     instrument_model = source.instrumentModel ?? "",
-    instrument_serial = source.instrumentSerial ?? "",
+    // Archive rendering supplies the CC sequence so multi-certificate exports
+    // show 1, 2, 3... here without overwriting the instrument's stored serial.
+    instrument_serial = source.ccSerialNumber ?? source.exportSequence ?? source.instrumentSerial ?? "",
     instrument_range = source.instrumentRange ?? "",
     instrument_resolution = source.instrumentResolution ?? "",
     instrument_accuracy = source.instrumentAccuracy ?? "",
@@ -6231,7 +6233,8 @@ var renderComponent = ({ invoice, report, settings, variant = 0 }) => {
   }
   const sequence = Number.isFinite(Number(report.exportSequence)) ? Number(report.exportSequence) : 1;
   const data = reportData(invoice, report, {
-    certificateNo: certificateNumber(invoice, report, "CC", sequence)
+    certificateNo: certificateNumber(invoice, report, "CC", sequence),
+    ccSerialNumber: sequence
   });
   return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(CalibrationCertificate_default, { data, certificateSettings: settings });
 };
