@@ -12,6 +12,7 @@ const EXCEL_MAX_ROWS = 1_048_576;
 const DATA_ROWS_PER_SHEET = EXCEL_MAX_ROWS - 1;
 const EXCEL_MAX_CELL_CHARS = 32_767;
 const LONG_VALUE_CHUNK_CHARS = 32_000;
+const REQUIRED_DATABASE = 'sanc_db';
 const REDACTED = '[REDACTED: rerun with --include-sensitive]';
 const SENSITIVE_COLUMNS = new Map([
   ['User', new Set(['password'])],
@@ -20,6 +21,28 @@ const SENSITIVE_COLUMNS = new Map([
 const timestamp = () => new Date().toISOString().replace(/[:.]/g, '-');
 const defaultOutput = () => path.resolve('database-exports', `sanc-db-${timestamp()}.xlsx`);
 const quoteIdentifier = (value) => `"${String(value).replace(/"/g, '""')}"`;
+
+const validateDatabaseUrl = () => {
+  const raw = String(process.env.DATABASE_URL || '').trim();
+  if (!raw) throw new Error('DATABASE_URL is missing from the environment or backend .env file.');
+
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error('DATABASE_URL is not a valid PostgreSQL connection string.');
+  }
+  if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) {
+    throw new Error('DATABASE_URL must use the postgres:// or postgresql:// protocol.');
+  }
+
+  const database = decodeURIComponent(parsed.pathname.replace(/^\/+|\/+$/g, ''));
+  if (database !== REQUIRED_DATABASE) {
+    throw new Error(
+      `Refusing to export database "${database || '(missing)'}"; DATABASE_URL must target "${REQUIRED_DATABASE}".`
+    );
+  }
+};
 
 const usage = () => {
   console.log(`Usage: npm run export:excel -- [options]
@@ -141,6 +164,7 @@ const appendRows = ({ workbook, usedNames, requestedName, rows, columns }) => {
 };
 
 const exportWorkbook = async (options) => {
+  validateDatabaseUrl();
   const workbook = XLSX.utils.book_new();
   const usedNames = new Set();
   const longValues = [];
@@ -151,6 +175,11 @@ const exportWorkbook = async (options) => {
     const [database] = await tx.$queryRawUnsafe(
       'SELECT current_database() AS database, current_user AS role'
     );
+    if (database.database !== REQUIRED_DATABASE) {
+      throw new Error(
+        `Connected to "${database.database}" instead of required database "${REQUIRED_DATABASE}".`
+      );
+    }
     const tables = await tx.$queryRaw`
       SELECT table_name
       FROM information_schema.tables
