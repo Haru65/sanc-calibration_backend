@@ -47,3 +47,30 @@ test('adds the range unit to a numeric resolution or least count', () => {
 
   assert.match(html, /Resolution \/ Least Count<\/span><span class="cc-value">1 inWC<\/span>/);
 });
+
+test('rounds calibration readings and results to two decimal places', () => {
+  const html = renderer.renderCertificateHtml({
+    invoice: { invoiceNumber: '26-27/1879', customer: {} },
+    report: {
+      id: 1,
+      type: 'calibration',
+      exportSequence: 1,
+      instrumentName: 'Pressure Gauge',
+      instrumentRange: '0 to 10 bar',
+      readings: JSON.stringify({
+        tableType: 'gauge',
+        unit: 'bar',
+        rows: [
+          { set: '5', up: '4.038', down: '4.038' },
+          { set: '10', up: '9.997', down: '9.997' },
+        ],
+      }),
+      refStandards: '[]',
+    },
+    settings: {},
+  });
+
+  assert.doesNotMatch(html, /4\.038|9\.997/);
+  assert.match(html, />4\.04<\/td>/);
+  assert.match(html, />10<\/td>/);
+});

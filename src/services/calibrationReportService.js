@@ -495,6 +495,12 @@ const REFERENCE_STANDARD_IDENTITIES = [
   },
 ];
 
+const RANGE_STANDARD_MODEL_MAPPINGS = [
+  { start: 0, end: 4, unit: 'inwc', model: '477AV-00' },
+  { start: 0, end: 40, unit: 'inwc', model: '477AV-2' },
+  { start: -20, end: 20, unit: 'inwc', model: '477B-1' },
+];
+
 const normalizeStandardKey = (value) => String(value || '').trim().toUpperCase();
 
 const STANDARD_IDENTITIES_BY_KEY = new Map(
@@ -534,6 +540,26 @@ const identitySnapshot = (identity) => ({
   certExpiry: '',
   validUpto: '',
 });
+
+const normalizedRangeUnit = (value) =>
+  String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+const rangeStandardIdentity = (instrument = {}) => {
+  const start = numberValue(instrument.rangeStart);
+  const end = numberValue(instrument.rangeEnd);
+  const unit = normalizedRangeUnit(instrument.rangeUnit);
+  if (start === null || end === null || !unit) return null;
+
+  const mapping = RANGE_STANDARD_MODEL_MAPPINGS.find((candidate) =>
+    candidate.start === start &&
+    candidate.end === end &&
+    candidate.unit === unit
+  );
+
+  return mapping
+    ? REFERENCE_STANDARD_IDENTITIES.find((identity) => identity.model === mapping.model) || null
+    : null;
+};
 
 const defaultStandardForInstrument = (instrument) => {
   const raw = `${instrument?.category || ''} ${instrument?.name || ''} ${instrument?.model || ''}`.toLowerCase();
@@ -575,6 +601,18 @@ const splitStandardCodes = (value) =>
 
 export const buildReportStandards = (instrument) => {
   const linkedStandards = buildStandards(instrument?.standards || []);
+  const mappedIdentity = rangeStandardIdentity(instrument);
+
+  if (mappedIdentity) {
+    const matchingLinkedStandards = linkedStandards.filter((standard) =>
+      referenceStandardIdentity(standard)?.model === mappedIdentity.model
+    );
+
+    return matchingLinkedStandards.length
+      ? matchingLinkedStandards
+      : [identitySnapshot(mappedIdentity)];
+  }
+
   if (linkedStandards.some((standard) => standard.name && (standard.serial || standard.cert))) {
     return linkedStandards;
   }

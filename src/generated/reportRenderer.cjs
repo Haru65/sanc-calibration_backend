@@ -3829,7 +3829,16 @@ var identitySnapshot = (identity) => ({
   certExpiry: "",
   validUpto: ""
 });
+var rangeStandardIdentityForSource = (source = {}) => {
+  const start = numberValue(source.instrument?.rangeStart) ?? parseRangeStart(source.instrumentRange);
+  const end = numberValue(source.instrument?.rangeEnd) ?? parseRangeEnd(source.instrumentRange);
+  const unit = String(source.instrument?.rangeUnit || parseRangeUnit(source.instrumentRange) || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const model = start === 0 && end === 4 && unit === "inwc" ? "477AV-00" : start === 0 && end === 40 && unit === "inwc" ? "477AV-2" : start === -20 && end === 20 && unit === "inwc" ? "477B-1" : "";
+  return REFERENCE_STANDARD_IDENTITIES.find((identity) => identity.model === model);
+};
 var defaultStandardForSource = (source) => {
+  const rangeIdentity = rangeStandardIdentityForSource(source);
+  if (rangeIdentity) return identitySnapshot(rangeIdentity);
   const raw = [
     source.instrumentName,
     source.instrumentModel,
@@ -3870,33 +3879,15 @@ var numberValue = (value) => {
 };
 var firstPresent = (...values) => values.find((value) => value !== void 0 && value !== null && value !== "");
 var REQUIRED_READING_ROWS = 5;
-var formatNumber = (value, digits = 2) => {
+var READING_DECIMAL_PLACES = 2;
+var formatNumber = (value, digits = READING_DECIMAL_PLACES) => {
   const numeric = numberValue(value);
   if (numeric === null) return value ?? "";
   return numeric.toFixed(digits).replace(/\.?0+$/, "");
 };
-var roundedDisplayNumber = (value, digits = 2) => {
+var roundedDisplayNumber = (value, digits = READING_DECIMAL_PLACES) => {
   const numeric = numberValue(formatNumber(value, digits));
   return numeric === null ? numberValue(value) : numeric;
-};
-var decimalPlaces = (value) => {
-  const raw = String(value ?? "").match(/-?\d+(?:\.(\d+))?/)?.[1];
-  return raw ? raw.length : 0;
-};
-var displayReadingDigits = (source, payload, converted) => {
-  const explicitDigits = numberValue(payload?.readingDigits);
-  if (explicitDigits !== null) return Math.min(Math.max(Math.floor(explicitDigits), 2), 5);
-  const quantity = numberValue(payload?.certificateQuantity) ?? 1;
-  const bulkDigits = quantity > 100 ? 5 : quantity > 50 ? 4 : 3;
-  if (converted) return bulkDigits;
-  return Math.min(
-    Math.max(
-      bulkDigits,
-      decimalPlaces(firstPresent(payload?.resolution, source.resolution, source.instrumentResolution, source.instrument?.resolution)),
-      decimalPlaces(firstPresent(payload?.readingAccuracy, payload?.accuracy, source.instrumentAccuracy, source.instrument?.readingAccuracy, source.instrument?.accuracy))
-    ),
-    5
-  );
 };
 var parseRangeEnd = (range) => {
   if (!range) return null;
@@ -4101,7 +4092,7 @@ var calculateRows = (rows, type, payload, source) => {
     const expectedMANumber = rangeSpan && setNumber !== null ? 4 + 16 / rangeSpan * (setNumber - rangeStart) : setNumber === 0 && (type === "transmitter" || type === "humidityTemperature" || type === "humidityHumidity") ? 4 : null;
     const expectedSimpleNumber = setNumber;
     const convertedReading = isConvertedReadingType(type);
-    const digits = displayReadingDigits(source, payload, convertedReading);
+    const digits = READING_DECIMAL_PLACES;
     const fallbackReading = convertedReading ? expectedMANumber : expectedSimpleNumber;
     const simulatedOffsets = simulatedReadingOffsets(source, payload, index, rangeSpan, convertedReading);
     const fallbackUp = fallbackReading !== null && fallbackReading !== void 0 ? fallbackReading + simulatedOffsets.up : fallbackReading;
@@ -4129,12 +4120,12 @@ var calculateRows = (rows, type, payload, source) => {
       unit: row.unit ?? payload?.unit ?? "",
       up: formatNumber(displayUpNumber ?? up, digits),
       down: formatNumber(displayDownNumber ?? down, digits),
-      mean: meanNumber !== null ? formatNumber(meanNumber, convertedReading ? Math.max(3, digits) : digits) : row.mean ?? "",
-      error: type === "transmitter" || type === "humidityTemperature" || type === "humidityHumidity" ? convertedError !== null ? formatNumber(convertedError, 4) : "" : simpleError !== null ? formatNumber(simpleError, 4) : "",
-      correspondingMA: correspondingMANumber !== null ? formatNumber(correspondingMANumber, 2) : "",
-      correspondingValue: correspondingValueNumber !== null ? formatNumber(correspondingValueNumber, convertedReading ? 4 : 2) : "",
-      correspondingPressure: type === "gauge" || type === "switch" || type === "generic" ? setNumber !== null ? formatNumber(setNumber) : "" : correspondingValueNumber !== null ? formatNumber(correspondingValueNumber, 4) : "",
-      uucReading: row.uucReading ?? (type === "gauge" || type === "switch" || type === "generic" ? setNumber !== null ? formatNumber(setNumber) : "" : correspondingValueNumber !== null ? formatNumber(correspondingValueNumber, 4) : "")
+      mean: meanNumber !== null ? formatNumber(meanNumber, digits) : formatNumber(row.mean, digits),
+      error: type === "transmitter" || type === "humidityTemperature" || type === "humidityHumidity" ? convertedError !== null ? formatNumber(convertedError, digits) : "" : simpleError !== null ? formatNumber(simpleError, digits) : "",
+      correspondingMA: correspondingMANumber !== null ? formatNumber(correspondingMANumber, digits) : "",
+      correspondingValue: correspondingValueNumber !== null ? formatNumber(correspondingValueNumber, digits) : "",
+      correspondingPressure: type === "gauge" || type === "switch" || type === "generic" ? setNumber !== null ? formatNumber(setNumber) : "" : correspondingValueNumber !== null ? formatNumber(correspondingValueNumber, digits) : "",
+      uucReading: row.uucReading ?? (type === "gauge" || type === "switch" || type === "generic" ? setNumber !== null ? formatNumber(setNumber) : "" : correspondingValueNumber !== null ? formatNumber(correspondingValueNumber, digits) : "")
     };
   });
 };
