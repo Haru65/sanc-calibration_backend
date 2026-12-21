@@ -26,26 +26,6 @@ const decimalPlaces = (value) => {
   return raw ? raw.length : 0;
 };
 
-const readingDigits = (instrument, converted) => {
-  const explicitDigits = numberValue(instrument.readingDigits);
-  if (explicitDigits !== null) return Math.min(Math.max(Math.floor(explicitDigits), 2), 5);
-
-  const quantity = numberValue(instrument.certificateQuantity) ?? 1;
-  const bulkDigits = quantity > 100 ? 5 : quantity > 50 ? 4 : 3;
-
-  if (converted) return bulkDigits;
-
-  return Math.min(
-    Math.max(
-      bulkDigits,
-      decimalPlaces(instrument.resolution),
-      decimalPlaces(instrument.readingAccuracy),
-      decimalPlaces(instrument.accuracy)
-    ),
-    5
-  );
-};
-
 const REQUIRED_READING_ROWS = 5;
 
 const formatDate = (value) => {
@@ -299,13 +279,7 @@ export const calculateReadingRows = (rows = [], instrument = {}, typeOverride = 
   const span = end !== null && end !== start ? end - start : maxPoint || 100;
   const unit = instrument.rangeUnit || '';
   const converted = isConvertedReadingType(type);
-  const quantity = numberValue(instrument.certificateQuantity) ?? 1;
-  const requiredUniqueIncrement = simulatedReadingStep(instrument, span, converted) * 0.25 / (quantity + 1);
-  const requiredDigits =
-    quantity > 1 && requiredUniqueIncrement > 0
-      ? Math.min(Math.max(Math.ceil(-Math.log10(requiredUniqueIncrement)), 3), 5)
-      : 3;
-  const digits = Math.max(readingDigits(instrument, converted), requiredDigits);
+  const digits = 2;
 
   return points.map((row, index) => {
     const set = numberValue(row.set ?? row.master ?? row.calibrationPoint ?? row.point) ?? 0;
@@ -320,8 +294,12 @@ export const calculateReadingRows = (rows = [], instrument = {}, typeOverride = 
     const down =
       readingValue(row, 'down', 'standardDown', 'switchingDown') ??
       generatedReading + simulatedOffsets.down;
-    const displayUp = roundedDisplayNumber(up, digits);
     const displayDown = roundedDisplayNumber(down, digits);
+    // The final point is shared by the ascending and descending runs. Use the
+    // descending reading for both cells so the turnaround value cannot differ.
+    const roundedUp = roundedDisplayNumber(up, digits);
+    const displayUp =
+      index === points.length - 1 && displayDown !== null ? displayDown : roundedUp;
     const mean = (displayUp + displayDown) / 2;
     const correspondingValue = converted ? (mean - 4) * (span / 16) + start : set;
     const error = converted ? set - correspondingValue : correspondingValue - mean;

@@ -61,8 +61,11 @@ test('rounds calibration readings and results to two decimal places', () => {
         tableType: 'gauge',
         unit: 'bar',
         rows: [
-          { set: '5', up: '4.038', down: '4.038' },
-          { set: '10', up: '9.997', down: '9.997' },
+          { set: '0', up: '4.038', down: '4.038' },
+          { set: '2.5', up: '2.51', down: '2.49' },
+          { set: '5', up: '5.01', down: '4.99' },
+          { set: '7.5', up: '7.51', down: '7.49' },
+          { set: '10', up: '9.991', down: '9.997' },
         ],
       }),
       refStandards: '[]',
@@ -70,7 +73,10 @@ test('rounds calibration readings and results to two decimal places', () => {
     settings: {},
   });
 
-  assert.doesNotMatch(html, /4\.038|9\.997/);
+  assert.doesNotMatch(html, /4\.038|9\.991|9\.997/);
   assert.match(html, />4\.04<\/td>/);
-  assert.match(html, />10<\/td>/);
+  assert.match(
+    html,
+    /<tr><td class="cc-num">5<\/td><td class="cc-num">10<\/td><td class="cc-num">10<\/td><td class="cc-num">10<\/td>/
+  );
 });

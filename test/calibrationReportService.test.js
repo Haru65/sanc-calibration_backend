@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildReportStandards } from '../src/services/calibrationReportService.js';
+import {
+  buildReportStandards,
+  calculateReadingRows,
+} from '../src/services/calibrationReportService.js';
 
 const linkedPressureStandards = [
   {
@@ -55,4 +58,23 @@ test('creates the mapped model snapshot when it is not linked yet', () => {
 
   assert.equal(standards.length, 1);
   assert.equal(standards[0].model, '477AV-2');
+});
+
+test('uses the down reading for both values at the final turnaround point', () => {
+  const rows = calculateReadingRows(
+    [
+      { set: '0', up: '0.014', down: '0.012' },
+      { set: '2.5', up: '2.51', down: '2.49' },
+      { set: '5', up: '5.01', down: '4.99' },
+      { set: '7.5', up: '7.51', down: '7.49' },
+      { set: '10', up: '10.038', down: '10.026' },
+    ],
+    { rangeStart: '0', rangeEnd: '10', readingDigits: 2 },
+    'gauge'
+  );
+
+  assert.equal(rows[0].up, '0.01');
+  assert.equal(rows[0].down, '0.01');
+  assert.equal(rows.at(-1).up, '10.03');
+  assert.equal(rows.at(-1).down, '10.03');
 });

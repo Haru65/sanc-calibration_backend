@@ -4105,8 +4105,9 @@ var calculateRows = (rows, type, payload, source) => {
     const storedFlatDefault = fallbackReading !== null && fallbackReading !== void 0 && numbersClose(explicitUpNumber, fallbackReading) && numbersClose(explicitDownNumber, fallbackReading) && (explicitErrorNumber === null || numbersClose(explicitErrorNumber, 0));
     const up = storedFlatDefault ? fallbackUp : firstPresent(explicitUp, fallbackUp, "");
     const down = storedFlatDefault ? fallbackDown : firstPresent(explicitDown, fallbackDown, "");
-    const displayUpNumber = roundedDisplayNumber(up, digits);
     const displayDownNumber = roundedDisplayNumber(down, digits);
+    const roundedUpNumber = roundedDisplayNumber(up, digits);
+    const displayUpNumber = index === rows.length - 1 && displayDownNumber !== null ? displayDownNumber : roundedUpNumber;
     const meanNumber = displayUpNumber !== null && displayDownNumber !== null ? (displayUpNumber + displayDownNumber) / 2 : numberValue(row.mean);
     const correspondingMANumber = numberValue(row.correspondingMA) ?? expectedMANumber;
     const calculatedCorrespondingValueNumber = convertedReading && rangeSpan && meanNumber !== null ? (meanNumber - 4) * (rangeSpan / 16) + rangeStart : convertedReading && setNumber === 0 && meanNumber === 4 ? 0 : type === "gauge" || type === "switch" || type === "generic" ? meanNumber : null;
